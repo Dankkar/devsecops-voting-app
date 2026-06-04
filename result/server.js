@@ -1,6 +1,7 @@
 var express = require('express'),
     async = require('async'),
     { Pool } = require('pg'),
+    path = require('path'),
     cookieParser = require('cookie-parser'),
     app = express(),
     server = require('http').Server(app),
@@ -17,8 +18,13 @@ io.on('connection', function (socket) {
   });
 });
 
+var pgUser = process.env.POSTGRES_USER || 'postgres';
+var pgPassword = process.env.POSTGRES_PASSWORD || 'postgres';
+var pgHost = process.env.POSTGRES_HOST || 'db';
+var pgDatabase = process.env.POSTGRES_DB || 'postgres';
+
 var pool = new Pool({
-  connectionString: 'postgres://postgres:postgres@db/postgres'
+  connectionString: `postgres://${pgUser}:${pgPassword}@${pgHost}/${pgDatabase}`
 });
 
 async.retry(

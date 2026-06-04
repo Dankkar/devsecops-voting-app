@@ -1,0 +1,25 @@
+vote:
+  image:
+    repository: REPLACE_WITH_ECR_REGISTRY/example-voting-app-shared-vote
+    tag: dev-placeholder
+    digest: ""
+  service:
+    type: LoadBalancer
+    annotations:
+      service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+
+result:
+  image:
+    repository: REPLACE_WITH_ECR_REGISTRY/example-voting-app-shared-result
+    tag: dev-placeholder
+    digest: ""
+  service:
+    type: LoadBalancer
+    annotations:
+      service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+
+worker:
+  image:
+    repository: REPLACE_WITH_ECR_REGISTRY/example-voting-app-shared-worker
+    tag: dev-placeholder
+    digest: ""

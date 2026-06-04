@@ -16,8 +16,8 @@ namespace Worker
         {
             try
             {
-                var pgsql = OpenDbConnection("Server=db;Username=postgres;Password=postgres;");
-                var redisConn = OpenRedisConnection("redis");
+                var pgsql = OpenDbConnection(PostgresConnectionString());
+                var redisConn = OpenRedisConnection(Environment.GetEnvironmentVariable("REDIS_HOST") ?? "redis");
                 var redis = redisConn.GetDatabase();
 
                 // Keep alive is not implemented in Npgsql yet. This workaround was recommended:
@@ -34,7 +34,7 @@ namespace Worker
                     // Reconnect redis if down
                     if (redisConn == null || !redisConn.IsConnected) {
                         Console.WriteLine("Reconnecting Redis");
-                        redisConn = OpenRedisConnection("redis");
+                        redisConn = OpenRedisConnection(Environment.GetEnvironmentVariable("REDIS_HOST") ?? "redis");
                         redis = redisConn.GetDatabase();
                     }
                     string json = redis.ListLeftPopAsync("votes").Result;
@@ -46,7 +46,7 @@ namespace Worker
                         if (!pgsql.State.Equals(System.Data.ConnectionState.Open))
                         {
                             Console.WriteLine("Reconnecting DB");
-                            pgsql = OpenDbConnection("Server=db;Username=postgres;Password=postgres;");
+                            pgsql = OpenDbConnection(PostgresConnectionString());
                         }
                         else
                         { // Normal +1 vote requested
@@ -100,6 +100,15 @@ namespace Worker
             command.ExecuteNonQuery();
 
             return connection;
+        }
+
+        private static string PostgresConnectionString()
+        {
+            var host = Environment.GetEnvironmentVariable("POSTGRES_HOST") ?? "db";
+            var user = Environment.GetEnvironmentVariable("POSTGRES_USER") ?? "postgres";
+            var password = Environment.GetEnvironmentVariable("POSTGRES_PASSWORD") ?? "postgres";
+            var database = Environment.GetEnvironmentVariable("POSTGRES_DB") ?? "postgres";
+            return $"Server={host};Username={user};Password={password};Database={database};";
         }
 
         private static ConnectionMultiplexer OpenRedisConnection(string hostname)

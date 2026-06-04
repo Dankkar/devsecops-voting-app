@@ -1,0 +1,83 @@
+global:
+  imagePullPolicy: IfNotPresent
+
+vote:
+  replicas: 2
+  image:
+    repository: public.ecr.aws/docker/library/busybox
+    tag: 1.36.1
+    digest: ""
+  service:
+    type: ClusterIP
+    port: 80
+    annotations: {}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+result:
+  replicas: 2
+  image:
+    repository: public.ecr.aws/docker/library/busybox
+    tag: 1.36.1
+    digest: ""
+  service:
+    type: ClusterIP
+    port: 80
+    annotations: {}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+worker:
+  replicas: 1
+  image:
+    repository: public.ecr.aws/docker/library/busybox
+    tag: 1.36.1
+    digest: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+redis:
+  image:
+    repository: redis
+    tag: 7.2-alpine
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 128Mi
+
+postgres:
+  image:
+    repository: postgres
+    tag: 15-alpine
+  user: postgres
+  database: postgres
+  passwordSecretName: voting-app-db
+  passwordSecretKey: password
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+networkPolicy:
+  enabled: true

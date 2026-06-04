@@ -1,0 +1,204 @@
+name: DevSecOps dev to staging
+
+on:
+  push:
+    branches:
+      - dev
+    paths-ignore:
+      - k8s/helm/voting-app/values-staging.yaml
+
+permissions:
+  contents: write
+  id-token: write
+  issues: write
+  pull-requests: write
+  security-events: write
+
+env:
+  PROJECT_NAME: example-voting-app
+  PLATFORM_ENV: shared
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
+
+jobs:
+  scans:
+    name: Required scans
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: result/package-lock.json
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "7.0.x"
+      - uses: gitleaks/gitleaks-action@v2
+      - uses: semgrep/semgrep-action@v1
+        env:
+          SEMGREP_RULES: p/default p/owasp-top-ten p/secrets p/docker
+      - name: Python dependency audit
+        run: |
+          python -m pip install --upgrade pip pip-audit
+          pip-audit -r vote/requirements.txt
+      - name: Node dependency audit
+        working-directory: result
+        run: npm audit --audit-level=high
+      - name: .NET dependency audit
+        working-directory: worker
+        run: dotnet list package --vulnerable --include-transitive
+      - uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: config
+          scan-ref: .
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+      - if: failure()
+        uses: ./.github/actions/create-failure-issue
+        with:
+          label: security:scan
+          title: "[DevSecOps][dev-scan][${{ github.sha }}]"
+          summary: Required scans failed after merge to dev.
+
+  build-sign-scan:
+    name: Build, sign, push, and scan
+    needs: scans
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        service:
+          - vote
+          - result
+          - worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+      - uses: docker/setup-buildx-action@v3
+      - uses: sigstore/cosign-installer@v3.8.2
+      - id: meta
+        run: |
+          echo "repo=${PROJECT_NAME}-${PLATFORM_ENV}-${{ matrix.service }}" >> "$GITHUB_OUTPUT"
+          echo "tag=dev-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+      - id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: ./${{ matrix.service }}
+          push: true
+          provenance: true
+          sbom: true
+          tags: ${{ steps.login-ecr.outputs.registry }}/${{ steps.meta.outputs.repo }}:${{ steps.meta.outputs.tag }}
+      - name: Sign image
+        run: cosign sign --yes "${{ steps.login-ecr.outputs.registry }}/${{ steps.meta.outputs.repo }}@${{ steps.build.outputs.digest }}"
+      - name: Verify signature
+        run: |
+          cosign verify \
+            --certificate-identity-regexp "https://github.com/${{ github.repository }}/.github/workflows/devsecops-dev-cd.yml@refs/heads/dev" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "${{ steps.login-ecr.outputs.registry }}/${{ steps.meta.outputs.repo }}@${{ steps.build.outputs.digest }}"
+      - uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ steps.login-ecr.outputs.registry }}/${{ steps.meta.outputs.repo }}@${{ steps.build.outputs.digest }}
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+      - name: Write digest artifact
+        run: |
+          mkdir -p digests
+          {
+            echo "SERVICE=${{ matrix.service }}"
+            echo "IMAGE_REPOSITORY=${{ steps.login-ecr.outputs.registry }}/${{ steps.meta.outputs.repo }}"
+            echo "IMAGE_TAG=${{ steps.meta.outputs.tag }}"
+            echo "IMAGE_DIGEST=${{ steps.build.outputs.digest }}"
+          } > digests/${{ matrix.service }}.env
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-digests-${{ matrix.service }}
+          path: digests/${{ matrix.service }}.env
+      - if: failure()
+        uses: ./.github/actions/create-failure-issue
+        with:
+          label: security:container
+          title: "[DevSecOps][container-${{ matrix.service }}][${{ github.sha }}]"
+          summary: Build, sign, verify, push, or image scan failed for ${{ matrix.service }}.
+
+  update-staging-values:
+    name: Update staging Helm values
+    needs: build-sign-scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: dev
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: image-digests-*
+          path: digests
+          merge-multiple: true
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/download/v4.44.6/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+      - name: Patch staging values
+        shell: bash
+        run: |
+          for file in digests/*.env; do
+            source "$file"
+            yq -i ".${SERVICE}.image.repository = strenv(IMAGE_REPOSITORY)" k8s/helm/voting-app/values-staging.yaml
+            yq -i ".${SERVICE}.image.tag = strenv(IMAGE_TAG)" k8s/helm/voting-app/values-staging.yaml
+            yq -i ".${SERVICE}.image.digest = strenv(IMAGE_DIGEST)" k8s/helm/voting-app/values-staging.yaml
+          done
+      - uses: stefanzweifel/git-auto-commit-action@v5
+        with:
+          commit_message: "chore(gitops): promote dev images to staging"
+          file_pattern: k8s/helm/voting-app/values-staging.yaml
+      - if: failure()
+        uses: ./.github/actions/create-failure-issue
+        with:
+          label: cd:staging
+          title: "[DevSecOps][staging-values][${{ github.sha }}]"
+          summary: Updating staging Helm values failed.
+
+  argocd-staging-and-zap:
+    name: ArgoCD staging sync and ZAP
+    needs: update-staging-values
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install ArgoCD CLI
+        run: |
+          curl -sSL -o argocd https://github.com/argoproj/argo-cd/releases/download/v2.13.3/argocd-linux-amd64
+          chmod +x argocd
+          sudo mv argocd /usr/local/bin/argocd
+      - name: Sync staging app
+        env:
+          ARGOCD_SERVER: ${{ secrets.ARGOCD_STAGING_SERVER }}
+          ARGOCD_AUTH_TOKEN: ${{ secrets.ARGOCD_STAGING_AUTH_TOKEN }}
+        run: |
+          argocd app sync voting-staging --server "$ARGOCD_SERVER" --auth-token "$ARGOCD_AUTH_TOKEN" --grpc-web
+          argocd app wait voting-staging --server "$ARGOCD_SERVER" --auth-token "$ARGOCD_AUTH_TOKEN" --grpc-web --health --sync --timeout 600
+      - uses: zaproxy/action-baseline@v0.14.0
+        with:
+          target: ${{ vars.STAGING_URL }}
+          fail_action: true
+      - name: Create PR dev to main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr view --base main --head dev || gh pr create --base main --head dev --title "Promote dev to main" --body "Automated promotion after staging ArgoCD sync and OWASP ZAP passed."
+      - if: failure()
+        uses: ./.github/actions/create-failure-issue
+        with:
+          label: security:dast
+          title: "[DevSecOps][staging-zap][${{ github.sha }}]"
+          summary: ArgoCD staging sync or OWASP ZAP failed.

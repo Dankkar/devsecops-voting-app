@@ -1,0 +1,39 @@
+aws_region        = "us-east-1"
+github_owner      = "your-github-org-or-user"
+github_repository = "example-voting-app"
+
+cidr_block              = "10.20.0.0/16"
+availability_zone_count = 2
+enable_nat_gateway      = true
+
+allowed_branches  = ["dev", "main"]
+kubernetes_version = "1.34"
+
+# Restrict this to your office/VPN IP range before using in a real environment.
+public_access_cidrs = ["0.0.0.0/0"]
+
+node_instance_types = ["t3.medium"]
+node_ami_type       = "AL2023_x86_64_STANDARD"
+node_desired_size   = 2
+node_min_size       = 1
+node_max_size       = 3
+
+# First apply can use false. Set true after the EKS cluster is reachable.
+enable_argocd       = false
+argocd_namespace    = "argocd"
+argocd_service_type = "ClusterIP"
+
+# When enable_argocd is true, Terraform can also manage the ArgoCD Applications
+# so terraform destroy deletes app resources and LoadBalancers before deleting EKS.
+argocd_manage_applications = true
+# argocd_app_repo_url      = "https://github.com/your-github-org-or-user/example-voting-app.git"
+argocd_app_chart_path      = "k8s/helm/voting-app"
+staging_namespace         = "voting-staging"
+prod_namespace            = "voting-prod"
+
+tags = {
+  Owner = "devsecops-course"
+}
+
+# If this account-global provider already exists, set it instead of creating another one.
+# github_oidc_provider_arn = "arn:aws:iam::<account-id>:oidc-provider/token.actions.githubusercontent.com"
