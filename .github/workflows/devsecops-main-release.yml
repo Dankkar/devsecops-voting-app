@@ -50,7 +50,7 @@ jobs:
       - name: .NET dependency audit
         working-directory: worker
         run: dotnet list package --vulnerable --include-transitive
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@v4
       - uses: azure/setup-helm@v4
       - name: Terraform format
         run: terraform -chdir=infra/terraform fmt -recursive -check
