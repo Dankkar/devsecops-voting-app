@@ -121,7 +121,7 @@ jobs:
             echo "IMAGE_TAG=${{ steps.meta.outputs.tag }}"
             echo "IMAGE_DIGEST=${{ steps.build.outputs.digest }}"
           } > digests/${{ matrix.service }}.env
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: image-digests-${{ matrix.service }}
           path: digests/${{ matrix.service }}.env
